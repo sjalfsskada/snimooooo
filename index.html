@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>для шимо</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{overflow:hidden;overscroll-behavior:none;background:#09090d;color:#e9dcf5;font:12px ui-monospace,SFMono-Regular,Menlo,"Roboto Mono",monospace}
+body{height:100vh;height:var(--tg-viewport-stable-height,100dvh);display:flex;flex-direction:column;
+ padding:calc(10px + max(env(safe-area-inset-top),var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))) 10px calc(10px + max(env(safe-area-inset-bottom),var(--tg-safe-area-inset-bottom,0px)))}
+h1{font:italic 400 30px Georgia,"Times New Roman",serif;text-align:center;color:#ffc4ea;text-shadow:0 0 18px #ff3fb488;padding:2px 0 10px}
+main{flex:1;min-height:0;width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;background:#0d0c14;border:1px solid #2b2340;border-radius:14px;overflow:hidden}
+header{display:flex;align-items:center;gap:7px;padding:10px 12px;border-bottom:1px solid #2b2340}
+header i{width:11px;height:11px;border-radius:50%;background:#ff5f57}
+header i:nth-child(2){background:#febc2e}header i:nth-child(3){background:#28c840}
+header span{margin-left:8px;color:#a99cc0}
+header b{margin-left:auto;font-size:10px;color:#ff8fd0;border:1px solid #ff4fb966;border-radius:20px;padding:3px 9px}
+canvas{flex:1;min-height:0;width:100%;touch-action:none;cursor:grab}
+footer{border-top:1px solid #2b2340;padding:8px 10px;display:grid;gap:7px}
+.row{display:flex;align-items:center;gap:8px}
+button{font:inherit;color:inherit;background:#1a1528;border:1px solid #3a2d58;border-radius:8px;padding:8px 10px;min-width:38px}
+button:focus-visible,input:focus-visible{outline:2px solid #ff7ac8}
+small{flex:1;text-align:center;color:#8a7da6;font-size:10px}
+input{accent-color:#ff4fb9;min-width:0;height:24px}
+#seek{flex:1}#vol{width:64px}
+body.full{padding-left:0;padding-right:0}body.full h1{font-size:24px}body.full main{max-width:none;border:0;border-radius:0}
+</style>
+</head>
+<body>
+<h1>для шимо</h1>
+<main>
+ <header><i></i><i></i><i></i><span>ascii_edit.py</span><b>LIVE 3D</b></header>
+ <canvas id="c" aria-label="Пульсирующее сердце из ASCII-символов"></canvas>
+ <footer>
+  <div class="row">
+   <button id="reset">Сброс вида</button>
+   <small>Вращай мышью или пальцем · колесо / два пальца</small>
+   <button id="fs" aria-label="Полный экран">⛶</button>
+  </div>
+  <div class="row">
+   <button id="play" aria-label="Пауза или пуск">❚❚</button>
+   <button id="again" aria-label="Сначала">↺</button>
+   <input id="seek" type="range" min="0" max="12" step="0.01" value="0" aria-label="Время анимации">
+   <span>♪</span><input id="vol" type="range" min="0" max="1" step="0.05" value="0" aria-label="Громкость">
+  </div>
+ </footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d');
+
+/* ---------- сердце: (x²+9/4·y²+z²−1)³ − x²z³ − 9/80·y²z³ = 0 ---------- */
+const f=(x,y,z)=>(x*x+2.25*y*y+z*z-1)**3-x*x*z**3-.1125*y*y*z**3;
+const N=40000,P=new Float32Array(N*6);
+for(let i=0;i<N;i++){
+  // равномерные направления (спираль Фибоначчи) + бинарный поиск поверхности
+  const h=1-2*(i+.5)/N,s=Math.sqrt(1-h*h),a=i*2.399963;
+  const dx=s*Math.cos(a),dy=s*Math.sin(a),dz=h;
+  let lo=0,hi=2;
+  for(let k=0;k<20;k++){const m=(lo+hi)/2;f(dx*m,dy*m,dz*m)>0?hi=m:lo=m}
+  const x=dx*lo,y=dy*lo,z=dz*lo,e=.001;
+  // нормаль = градиент функции
+  const nx=f(x+e,y,z)-f(x-e,y,z),ny=f(x,y+e,z)-f(x,y-e,z),nz=f(x,y,z+e)-f(x,y,z-e),l=Math.hypot(nx,ny,nz)||1;
+  P.set([x,z-.1,y,nx/l,nz/l,ny/l],i*6); // в сцене Y смотрит вверх
+}
+
+/* ---------- палитра, атлас символов, частицы ---------- */
+const STOPS=[[42,16,74],[106,28,112],[214,40,140],[255,92,196],[214,160,255],[255,240,255]];
+const RAMP='.,:-~=+*ox%#&$@@',L=32,atlas=document.createElement('canvas');
+const color=t=>{const p=t*(STOPS.length-1),i=Math.min(STOPS.length-2,p|0);
+  return 'rgb('+STOPS[i].map((c,j)=>Math.round(c+(STOPS[i+1][j]-c)*(p-i)))+')'};
+const dust=Array.from({length:110},()=>({x:Math.random()*4-2,y:Math.random()*4-2,z:Math.random()*4-2,
+  p:Math.random()*6.283,c:'.·+*˚✦'[Math.random()*6|0]}));
+let W,H,dpr,cw,ch,cols,rows,zb,lum;
+function resize(){
+  dpr=Math.min(devicePixelRatio||1,2);
+  W=cv.width=Math.round(cv.clientWidth*dpr);H=cv.height=Math.round(cv.clientHeight*dpr);
+  cw=Math.round(5.5*dpr);ch=Math.round(8*dpr);
+  cols=Math.ceil(W/cw);rows=Math.ceil(H/ch);
+  zb=new Float32Array(cols*rows);lum=new Uint8Array(cols*rows);
+  atlas.width=L*cw;atlas.height=ch;
+  const a=atlas.getContext('2d');
+  a.font=`700 ${ch+dpr}px ui-monospace,Menlo,monospace`;a.textAlign='center';a.textBaseline='middle';
+  for(let i=0;i<L;i++){a.fillStyle=color(i/(L-1));a.fillText(RAMP[i*RAMP.length/L|0],i*cw+cw/2,ch/2)}
+}
+new ResizeObserver(resize).observe(cv);
+
+/* ---------- камера и жесты ---------- */
+let yaw=0,pitch=0,zoom=1,vy=0,vp=0,home=false,lastTap=0,moved=0,pinch=0;
+const pts=new Map(),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=()=>{const [a,b]=[...pts.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+const reset=()=>{home=true;vy=vp=0;yaw=Math.atan2(Math.sin(yaw),Math.cos(yaw))};
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  home=false;vy=vp=0;if(pts.size===1)moved=0;else{pinch=dist();moved=99}};
+cv.onpointermove=e=>{
+  const p=pts.get(e.pointerId);if(!p)return;
+  const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+  if(pts.size===1){
+    moved+=Math.abs(dx)+Math.abs(dy);vy=dx*.008;vp=dy*.008;
+    yaw+=vy;pitch=clamp(pitch+vp,-1.3,1.3);
+  }else{const d=dist();if(pinch)zoom=clamp(zoom*d/pinch,.5,2.2);pinch=d}
+};
+cv.onpointerup=cv.onpointercancel=e=>{
+  pts.delete(e.pointerId);
+  if(e.type==='pointerup'&&moved<8&&!pts.size){
+    const n=performance.now();if(n-lastTap<320){reset();lastTap=0}else lastTap=n;
+  }
+};
+cv.addEventListener('wheel',e=>{e.preventDefault();home=false;zoom=clamp(zoom*Math.exp(-e.deltaY*.0012),.5,2.2)},{passive:false});
+document.addEventListener('touchmove',e=>{if(e.target.type!=='range')e.preventDefault()},{passive:false});
+$('reset').onclick=reset;
+
+/* ---------- таймлайн и звук (по умолчанию выключен) ---------- */
+let T=0,playing=true,last=0,ac,drone,beatNo=0;
+const setPlay=v=>{playing=v;$('play').textContent=v?'❚❚':'▶'};
+$('play').onclick=()=>setPlay(!playing);
+$('again').onclick=()=>{T=0;setPlay(true)};
+$('seek').oninput=e=>{T=+e.target.value;setPlay(false)};
+$('vol').oninput=()=>{
+  if(!ac){
+    ac=new(window.AudioContext||window.webkitAudioContext)();
+    drone=ac.createGain();drone.gain.value=0;drone.connect(ac.destination);
+    for(const hz of [110,165.3]){const o=ac.createOscillator();o.frequency.value=hz;o.connect(drone);o.start()}
+  }
+  ac.resume();
+};
+function thump(v){
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.frequency.setValueAtTime(90,t);o.frequency.exponentialRampToValueAtTime(40,t+.18);
+  g.gain.setValueAtTime(v*.6,t);g.gain.exponentialRampToValueAtTime(.001,t+.22);
+  o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.25);
+}
+const bump=(p,c)=>Math.exp(-(((p-c)/.07)**2));
+
+/* ---------- кадр ---------- */
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000||0);last=now;
+  if(playing){T=(T+dt)%12;$('seek').value=T}
+  if(ac){
+    const v=+$('vol').value;drone.gain.value=playing?v*.04:0;
+    const b=Math.floor(T/1.2);if(b!==beatNo){beatNo=b;if(playing&&v)thump(v)}
+  }
+  if(!pts.size){
+    if(home){yaw*=.88;pitch*=.88;zoom+=(1-zoom)*.12}
+    else{yaw+=vy;pitch=clamp(pitch+vp,-1.3,1.3);vy*=.94;vp*=.9}
+  }
+  const ph=(T%1.2)/1.2,beat=1+.08*bump(ph,.12)+.05*bump(ph,.34);
+  const a=yaw+Math.sin(T*Math.PI/6)*.45,b=pitch+.08;
+  const c=Math.cos(a),s=Math.sin(a),cp=Math.cos(b),sp=Math.sin(b);
+  const S=Math.min(W,H)/2.7*zoom,ox=W/2,oy=H/2;
+  ctx.clearRect(0,0,W,H);
+  const g=ctx.createRadialGradient(ox,oy,0,ox,oy,S*1.8*beat);
+  g.addColorStop(0,'#ff2ea030');g.addColorStop(1,'#ff2ea000');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+
+  // свет сверху-слева; Hx,Hy,Hz — полувектор для блика
+  const Lx=-.51,Ly=.57,Lz=.64,Hx=-.28,Hy=.32,Hz=.905;
+  zb.fill(-1e9);
+  for(let o=0;o<P.length;o+=6){
+    const x=P[o]*beat,y=P[o+1]*beat,z=P[o+2]*beat;
+    const x1=x*c+z*s,z1=z*c-x*s,y2=y*cp-z1*sp,z2=y*sp+z1*cp,k=S*(1+z2*.12);
+    const gx=(ox+x1*k)/cw|0,gy=(oy-y2*k)/ch|0;
+    if(gx<0||gy<0||gx>=cols||gy>=rows)continue;
+    const id=gy*cols+gx;if(z2<=zb[id])continue;
+    zb[id]=z2;
+    const nx=P[o+3]*c+P[o+5]*s,n1=P[o+5]*c-P[o+3]*s;
+    const ny=P[o+4]*cp-n1*sp,nz=P[o+4]*sp+n1*cp;
+    const d=Math.max(0,nx*Lx+ny*Ly+nz*Lz),h=Math.max(0,nx*Hx+ny*Hy+nz*Hz);
+    const rim=(1-Math.abs(nz))**3;
+    let I=.1+.62*d+.55*h**24+.35*rim;
+    lum[id]=Math.min(1,I)*(L-1);
+  }
+  const stars=front=>{
+    ctx.font=`${11*dpr}px ui-monospace,monospace`;ctx.textAlign='center';
+    for(const p of dust){
+      const y=((p.y+T/3+2)%4)-2; // за 12 с частица проходит весь цикл
+      const x1=p.x*c+p.z*s,z=p.z*c-p.x*s;
+      if((z>0)!==front)continue;
+      ctx.globalAlpha=.15+.75*Math.max(0,Math.sin(T*Math.PI+p.p))*(front?.7:1);
+      ctx.fillStyle=p.p>3?'#ff8fd6':'#a98cff';
+      ctx.fillText(p.c,ox+x1*S*(1+z*.12),oy-y*S);
+    }
+    ctx.globalAlpha=1;
+  };
+  stars(false);
+  for(let gy=0,id=0;gy<rows;gy++)for(let gx=0;gx<cols;gx++,id++)
+    if(zb[id]>-1e8)ctx.drawImage(atlas,lum[id]*cw,0,cw,ch,gx*cw,gy*ch,cw,ch);
+  stars(true);
+  requestAnimationFrame(frame);
+}
+
+/* ---------- Telegram и полный экран ---------- */
+const tg=window.Telegram?.WebApp,inTg=tg&&tg.platform!=='unknown';
+const has=v=>inTg&&tg.isVersionAtLeast(v);
+if(tg){
+  tg.ready();tg.expand();
+  if(has('6.1')){tg.setHeaderColor('#09090d');tg.setBackgroundColor('#09090d')}
+  if(has('7.7'))tg.disableVerticalSwipes();
+}
+$('fs').onclick=()=>{
+  const on=document.body.classList.toggle('full');
+  if(has('8.0'))on?tg.requestFullscreen():tg.exitFullscreen();
+  else if(on)document.documentElement.requestFullscreen?.().catch(()=>{});
+  else if(document.fullscreenElement)document.exitFullscreen();
+};
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
